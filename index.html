@@ -1,19 +1,25 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html lang="zh-TW">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>裸眼 3D · 眼动追踪 Demo</title>
-<meta name="claude:search" content="A head-tracked glasses-free 3D demo: the screen acts as a window into a blue wireframe tunnel with floating colored spheres and a spinning cube. Moving the mouse, or your head via webcam face tracking, shifts the off-axis perspective so the scene shows real parallax. Similar to the classic Wii-remote head-tracking VR demo."><style>
-  html,body{margin:0;height:100%;background:#05070d;overflow:hidden;font:14px/1.5 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#e8ecf5}
+<title>裸眼 3D · 眼動追蹤 Demo</title>
+<meta name="claude:search" content="A head-tracked glasses-free 3D demo: the screen acts as a window into a blue wireframe tunnel with Looply, a small original flying robot, hovering inside a slowly turning Möbius strip. Moving the mouse, or your head via webcam face tracking, shifts the off-axis perspective so the scene shows real parallax. Similar to the classic Wii-remote head-tracking VR demo."><style>
+  html,body{margin:0;height:100%;background:#05070d;overflow:hidden;font:14px/1.5 system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;color:#e8ecf5}
   canvas#c{position:fixed;inset:0;width:100vw;height:100vh;display:block}
   #hud{position:fixed;left:12px;top:12px;background:rgba(10,14,24,.78);border:1px solid #243049;border-radius:10px;padding:12px 14px;width:270px;backdrop-filter:blur(6px)}
-  #hud h1{font-size:15px;margin:0 0 6px}
+  #hud .head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px}
+  #hud h1{font-size:15px;margin:0}
+  #hud .lang{display:flex;flex:none;border:1px solid #3b4d75;border-radius:6px;overflow:hidden}
+  #hud .lang button{margin:0;padding:2px 7px;border:0;border-radius:0;font-size:12px}
+  #hud .lang button[aria-pressed=true]{background:#2456d6}
   #hud label{display:flex;justify-content:space-between;gap:8px;margin:6px 0 0;font-size:13px}
   #hud input[type=range]{width:100%}
   #hud button{margin-top:8px;padding:6px 10px;border-radius:6px;border:1px solid #3b4d75;background:#172036;color:#e8ecf5;cursor:pointer;font:inherit}
   #status{font-size:12px;color:#9fb0d0;margin-top:6px;white-space:pre-line}
-  #hud.min > :not(h1){display:none}
+  #hud.min{width:auto}
+  #hud.min > :not(.head):not(#min){display:none}
+  #hud.min #min{margin-top:0}
   video#v{position:fixed;right:12px;bottom:12px;width:200px;transform:scaleX(-1);border-radius:8px;border:1px solid #243049;opacity:.85}
   video#v.hide{display:none}
   #dot{position:fixed;right:12px;bottom:12px;width:200px;height:150px;pointer-events:none;transform:scaleX(-1)}
@@ -22,18 +28,23 @@
 <body>
 <canvas id="c"></canvas>
 <div id="hud">
-  <h1>裸眼 3D · 眼动追踪</h1>
-  <div style="font-size:12px;color:#9fb0d0">单眼观看效果最佳（闭一只眼），坐在屏幕正前方约 50–70 cm，左右上下移动头部。</div>
-  <label>屏幕物理宽度 <span id="swv"></span></label>
+  <div class="head">
+    <h1 data-i18n="heading"></h1>
+    <div class="lang" role="group" aria-label="Language / 語言">
+      <button data-lang="zh-TW" lang="zh-TW">繁中</button><button data-lang="en" lang="en">EN</button>
+    </div>
+  </div>
+  <div style="font-size:12px;color:#9fb0d0" data-i18n="hint"></div>
+  <label for="sw"><span data-i18n="screenWidth"></span> <span id="swv"></span></label>
   <input id="sw" type="range" min="20" max="80" step="0.5" value="34">
-  <label>纵深 <span id="dpv"></span></label>
+  <label for="dp"><span data-i18n="depth"></span> <span id="dpv"></span></label>
   <input id="dp" type="range" min="10" max="120" step="1" value="45">
-  <label>摄像头水平视角 <span id="fovv"></span></label>
+  <label for="fov"><span data-i18n="fov"></span> <span id="fovv"></span></label>
   <input id="fov" type="range" min="40" max="90" step="1" value="60">
-  <button id="cam">开启摄像头</button>
-  <button id="prev">隐藏预览</button>
-  <button id="min">收起</button>
-  <div id="status">未开启摄像头：用鼠标模拟头部位置。</div>
+  <button id="cam" data-i18n="camera"></button>
+  <button id="prev"></button>
+  <button id="min"></button>
+  <div id="status"></div>
 </div>
 <video id="v" playsinline muted class="hide"></video>
 <canvas id="dot" width="200" height="150"></canvas>
@@ -45,7 +56,51 @@
 import * as THREE from 'three';
 
 const $ = id => document.getElementById(id);
-const S = { W: 34, depth: 45, fovDeg: 60, ipd: 6.3 };  // 单位：cm
+const S = { W: 34, depth: 45, fovDeg: 60, ipd: 6.3 };  // 單位：cm
+
+/* ---------- 介面語言 ---------- */
+const I18N = {
+  'zh-TW': {
+    title: '裸眼 3D · 眼動追蹤 Demo', heading: '裸眼 3D · 眼動追蹤',
+    hint: '單眼觀看效果最佳（閉一隻眼），坐在螢幕正前方約 50–70 cm，上下左右移動頭部。',
+    screenWidth: '螢幕實際寬度', depth: '景深', fov: '攝影機水平視角',
+    camera: '開啟攝影機', hidePreview: '隱藏預覽', showPreview: '顯示預覽', collapse: '收合', expand: '展開',
+    idle: () => '尚未開啟攝影機：以滑鼠模擬頭部位置。',
+    loading: () => '正在載入臉部模型…', permission: () => '正在要求攝影機權限…',
+    tracking: () => '追蹤中…', noFace: () => '未偵測到臉部',
+    failed: m => `啟動失敗：${m}\n（需透過 http://localhost 或 https 開啟）`,
+    eye: (x, y, z) => `眼睛位置 (cm)\nx ${x}  y ${y}  z ${z}`,
+  },
+  en: {
+    title: 'Glasses-free 3D · Eye-tracking Demo', heading: 'Glasses-free 3D',
+    hint: 'Works best with one eye closed. Sit about 50–70 cm in front of the screen and move your head around.',
+    screenWidth: 'Physical screen width', depth: 'Depth', fov: 'Camera horizontal FOV',
+    camera: 'Start camera', hidePreview: 'Hide preview', showPreview: 'Show preview', collapse: 'Collapse', expand: 'Expand',
+    idle: () => 'Camera is off: the mouse simulates your head position.',
+    loading: () => 'Loading face model…', permission: () => 'Requesting camera permission…',
+    tracking: () => 'Tracking…', noFace: () => 'No face detected',
+    failed: m => `Could not start: ${m}\n(The page must be opened over http://localhost or https)`,
+    eye: (x, y, z) => `Eye position (cm)\nx ${x}  y ${y}  z ${z}`,
+  },
+};
+let lang = navigator.language.toLowerCase().startsWith('zh') ? 'zh-TW' : 'en';
+try { const v = localStorage.getItem('eye3d_lang'); if (I18N[v]) lang = v; } catch {}
+let status = ['idle'], previewHidden = false;
+function setStatus(...a) { status = a; $('status').textContent = I18N[lang][a[0]](...a.slice(1)); }
+function applyLang() {
+  const t = I18N[lang];
+  document.documentElement.lang = lang; document.title = t.title;
+  for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t[el.dataset.i18n];
+  for (const el of document.querySelectorAll('[data-lang]')) el.setAttribute('aria-pressed', el.dataset.lang === lang);
+  $('prev').textContent = previewHidden ? t.showPreview : t.hidePreview;
+  $('min').textContent = $('hud').classList.contains('min') ? t.expand : t.collapse;
+  setStatus(...status);
+}
+for (const el of document.querySelectorAll('[data-lang]')) el.onclick = () => {
+  lang = el.dataset.lang; applyLang();
+  try { localStorage.setItem('eye3d_lang', lang); } catch {}
+};
+
 const bind = (id, key, fmt) => {
   const el = $(id), out = $(id + 'v');
   const upd = () => { S[key] = +el.value; out.textContent = fmt(S[key]); if (key !== 'fovDeg') buildScene(); };
@@ -64,64 +119,186 @@ scene.fog = new THREE.Fog(0x05070d, 60, 220);
 const camera = new THREE.PerspectiveCamera();
 scene.add(new THREE.AmbientLight(0xffffff, 0.35));
 const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(20, 30, 40); scene.add(sun);
-let world = new THREE.Group(); scene.add(world);
-
 const screenH = () => S.W * innerHeight / innerWidth;
 
+// 簡易攝影棚環境光，讓材質有東西可以反射
+{
+  const env = new THREE.Scene(); env.background = new THREE.Color(0x0b1220);
+  const light = (color, k, w, h, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(k), side: THREE.DoubleSide }));
+    m.position.set(x, y, z); m.lookAt(0, 0, 0); env.add(m);
+  };
+  light(0xffffff, 6, 6, 3, 0, 8, 3); light(0xfff0dd, 3, 3, 7, 7, 2, 5);
+  light(0x7fb0ff, 3, 3, 7, -7, 1, 4); light(0x4a7cff, 3, 8, 3, 0, -6, -5);
+  const pm = new THREE.PMREMGenerator(renderer);
+  scene.environment = pm.fromScene(env, 0.03).texture; pm.dispose();
+}
+
+/* ---------- 隧道 ---------- */
+let tunnel = null;
+const tunnelMat = new THREE.LineBasicMaterial({ color: 0x2f6bff, transparent: true, opacity: 0.55 });
+const stage = new THREE.Group(); scene.add(stage);   // 莫比烏斯環與機器人，單位：螢幕短邊 = 1
 function buildScene() {
-  scene.remove(world); world = new THREE.Group(); scene.add(world);
+  if (tunnel) { scene.remove(tunnel); tunnel.geometry.dispose(); }
   const W = S.W, H = screenH(), D = S.depth, w = W / 2, h = H / 2;
 
-  // 屏幕后方的“隧道盒子”网格：让屏幕像一扇窗
+  // 螢幕後方的「隧道盒子」網格：讓螢幕像一扇窗
   const pts = [], n = 10;
-  for (let i = 0; i <= n; i++) {           // 纵深方向的矩形框
+  for (let i = 0; i <= n; i++) {           // 縱深方向的矩形框
     const z = -D * i / n;
     pts.push(-w,-h,z, w,-h,z,  w,-h,z, w,h,z,  w,h,z, -w,h,z,  -w,h,z, -w,-h,z);
   }
-  for (let i = 0; i <= n; i++) {           // 沿深度的纵线
+  for (let i = 0; i <= n; i++) {           // 沿深度的縱線
     const x = -w + W * i / n, y = -h + H * i / n;
     pts.push(x,-h,0, x,-h,-D,  x,h,0, x,h,-D,  -w,y,0, -w,y,-D,  w,y,0, w,y,-D);
   }
-  for (let i = 0; i <= n; i++) {           // 后墙网格
+  for (let i = 0; i <= n; i++) {           // 後牆網格
     const x = -w + W * i / n, y = -h + H * i / n;
     pts.push(x,-h,-D, x,h,-D,  -w,y,-D, w,y,-D);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-  world.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x2f6bff, transparent: true, opacity: 0.55 })));
+  tunnel = new THREE.LineSegments(g, tunnelMat); scene.add(tunnel);
 
-  // 悬浮目标：有的在屏幕后，有的“跳出”屏幕
-  const targets = [
-    [-0.25, 0.15, -0.85, 0xff4d6d], [0.28, -0.2, -0.6, 0xffc93c], [0.05, 0.25, -0.35, 0x3ce7a1],
-    [-0.3, -0.25, -0.15, 0x7a8cff], [0.18, 0.05, 0.12, 0xff8a3c], [-0.08, -0.08, 0.25, 0xf2f5ff],
-  ];
-  const r = W * 0.035;
-  for (const [fx, fy, fz, col] of targets) {
-    const x = fx * W, y = fy * H * 1.6, z = fz * D;
-    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 32, 16),
-      new THREE.MeshStandardMaterial({ color: col, roughness: 0.35, metalness: 0.1 }));
-    m.position.set(x, y, z); world.add(m);
-    // 从后墙拉一根线到目标，增强深度感
-    const lg = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x, y, -D), new THREE.Vector3(x, y, z - r)]);
-    world.add(new THREE.Line(lg, new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.6 })));
-    // 后墙上的“影子”圆圈
-    const ring = new THREE.Mesh(new THREE.RingGeometry(r * 0.9, r * 1.1, 32),
-      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.5 }));
-    ring.position.set(x, y, -D + 0.01); world.add(ring);
-  }
-  // 中间一个旋转的立方体
-  const cube = new THREE.Mesh(new THREE.BoxGeometry(W * 0.12, W * 0.12, W * 0.12),
-    new THREE.MeshStandardMaterial({ color: 0x22d3ee, roughness: 0.25, metalness: 0.3 }));
-  cube.position.set(0, 0, -D * 0.5); cube.name = 'cube'; world.add(cube);
+  // 主角只建一次，這裡只依螢幕大小縮放並放到螢幕稍後方
+  const s = Math.min(W, H);
+  stage.scale.setScalar(s);
+  stage.position.z = -Math.min(D * 0.15, s * 0.25);
 }
 
-/* ---------- 离轴投影（屏幕 = 窗户）---------- */
+/* ---------- 莫比烏斯環 ---------- */
+function makeMobius(R = 0.36, hw = 0.085) {
+  const P = (u, v, out = new THREE.Vector3()) => {   // u 繞一圈 2π，帶子只轉半圈
+    const r = R + v * Math.cos(u / 2);
+    return out.set(r * Math.cos(u), r * Math.sin(u), v * Math.sin(u / 2));
+  };
+  const nu = 240, nv = 12, pos = [], nor = [], col = [], idx = [];
+  const p = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Color(), e = 1e-3;
+  for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) {
+    const u = i / nu * Math.PI * 2, v = (j / nv * 2 - 1) * hw;
+    P(u, v, p); pos.push(p.x, p.y, p.z);
+    P(u + e, v, a).sub(p); P(u, v + e, b).sub(p); a.cross(b).normalize(); nor.push(a.x, a.y, a.z);
+    c.setHSL(0.68 + 0.08 * Math.cos(u), 0.8, 0.5); col.push(c.r, c.g, c.b);
+  }
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+    const k = i * (nv + 1) + j, m = k + nv + 1; idx.push(k, m, k + 1, m, m + 1, k + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  const grp = new THREE.Group();
+  grp.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.3, metalness: 0.4 })));
+  // 莫比烏斯環只有一條邊：繞兩圈（4π）才會回到起點
+  const edge = [];
+  for (let i = 0; i < 240; i++) edge.push(P(i / 240 * Math.PI * 4, hw));
+  grp.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(edge, true), 480, 0.0045, 8, true),
+    new THREE.MeshBasicMaterial({ color: 0x9fe8ff })));
+  // 橫向刻線，讓半圈扭轉更容易看出來
+  const rib = [];
+  for (let i = 0; i < 48; i++) for (const v of [-hw, hw]) { P(i / 48 * Math.PI * 2, v, p); rib.push(p.x, p.y, p.z); }
+  const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(rib, 3));
+  grp.add(new THREE.LineSegments(rg, new THREE.LineBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.35 })));
+  return grp;
+}
+
+/* ---------- 環環 Looply：原創飛行機器人（程式建模，身高約 2 單位，面向 +z）---------- */
+const flames = [];
+let waveArm = null;
+function makeLooply() {
+  const V = (x, y, z) => new THREE.Vector3(x, y, z), bot = new THREE.Group();
+  const mat = (color, roughness = 0.35, metalness = 0.15) => new THREE.MeshStandardMaterial({ color, roughness, metalness, side: THREE.DoubleSide });
+  const ivory = mat(0xf4efe2), teal = mat(0x10b3a3), coral = mat(0xff7352), navy = mat(0x101a3a, 0.12, 0.4);
+  const glow = new THREE.MeshBasicMaterial({ color: 0xaaffea });
+  const add = (g, m, parent = bot) => { const o = new THREE.Mesh(g, m); parent.add(o); return o; };
+  const ball = (p, sx, sy, sz, m, parent) => { const o = add(new THREE.SphereGeometry(1, 40, 28), m, parent); o.position.copy(p); o.scale.set(sx, sy, sz); return o; };
+  const tube = (pts, r, m, parent) => add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, r, 14), m, parent);
+
+  // 大圓頭：深色面罩上有發光的笑臉
+  const head = new THREE.Group(); head.position.set(0, 0.52, 0); bot.add(head);
+  ball(V(0, 0, 0), 0.43, 0.36, 0.36, ivory, head);
+  ball(V(0, -0.01, 0.12), 0.32, 0.235, 0.27, navy, head);
+  const face = (x, y) => V(x, y, 0.125 + 0.27 * Math.sqrt(1 - (x / 0.32) ** 2 - ((y + 0.01) / 0.235) ** 2));
+  const arc = (cx, cy, w, h, r) => {
+    const q = []; for (let i = 0; i <= 12; i++) { const a = i / 12 * 2 - 1; q.push(face(cx + a * w, cy + h * (1 - a * a))); }
+    tube(q, r, glow, head); ball(q[0], r, r, r, glow, head); ball(q[12], r, r, r, glow, head);
+  };
+  arc(-0.13, 0.02, 0.05, 0.06, 0.015); arc(0.13, 0.02, 0.05, 0.06, 0.015); arc(0, -0.09, 0.05, -0.035, 0.011);
+  for (const x of [-1, 1]) {                       // 葉片狀的耳朵
+    ball(V(x * 0.42, 0.0, 0), 0.05, 0.11, 0.11, coral, head);
+    const e = ball(V(x * 0.47, 0.17, -0.03), 0.03, 0.2, 0.075, teal, head); e.rotation.z = -x * 0.45;
+  }
+  tube([V(0, 0.34, 0), V(0.02, 0.43, -0.02), V(0.07, 0.49, -0.04)], 0.013, teal, head);
+  ball(V(0.075, 0.5, -0.04), 0.038, 0.038, 0.038, coral, head);
+
+  // 豆形身體，胸前是發光的 ∞ 標誌
+  ball(V(0, -0.08, 0), 0.25, 0.29, 0.21, ivory);
+  ball(V(0, -0.24, 0), 0.235, 0.17, 0.2, teal);
+  const inf = []; for (let i = 0; i < 48; i++) {
+    const a = i / 48 * Math.PI * 2, x = 0.095 * Math.sin(a), y = 0.045 * Math.sin(2 * a);
+    inf.push(V(x, y - 0.04, 0.004 + 0.21 * Math.sqrt(1 - (x / 0.25) ** 2 - ((y + 0.04) / 0.29) ** 2)));
+  }
+  add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(inf, true), 96, 0.012, 10, true), glow);
+
+  // 圍巾
+  const scarf = add(new THREE.TorusGeometry(0.17, 0.05, 16, 48), coral); scarf.rotation.x = Math.PI / 2; scarf.position.y = 0.17; scarf.scale.z = 0.8;
+  for (const [x, l] of [[-0.05, 0.5], [0.07, 0.4]]) {
+    const o = tube([V(x, 0.17, -0.17), V(x * 2.5 + 0.1, 0.14, -0.3), V(x * 3 + 0.2, 0.2, -0.3 - l / 2), V(x * 3 + 0.3, 0.12, -0.3 - l)], 0.045, coral);
+    o.scale.y = 0.9;
+  }
+
+  // 背後的蜻蜓翅膀
+  const wing = new THREE.MeshStandardMaterial({ color: 0x7df5e0, transparent: true, opacity: 0.55, roughness: 0.15, metalness: 0.1, side: THREE.DoubleSide, depthWrite: false });
+  for (const x of [-1, 1]) for (const [a, L] of [[0.35, 0.36], [-0.3, 0.28]]) {
+    const o = ball(V(x * (0.16 + Math.cos(a) * L), 0.02 + Math.sin(a) * L, -0.2), L, 0.085, 0.012, wing); o.rotation.z = x * a;
+  }
+
+  // 手臂：一手揮手，一手向側邊張開
+  const arm = (sh, el, ha, parent) => {
+    tube([sh, el, ha], 0.05, ivory, parent); ball(sh, 0.075, 0.075, 0.075, teal, parent);
+    ball(ha, 0.088, 0.088, 0.08, teal, parent);
+    const d = ha.clone().sub(el).normalize(), s = Math.sign(sh.x + ha.x);
+    ball(ha.clone().add(V(-s * 0.075, 0.03, 0.02)), 0.035, 0.05, 0.035, teal, parent);
+    ball(ha.clone().addScaledVector(d, -0.1), 0.066, 0.03, 0.066, coral, parent).quaternion.setFromUnitVectors(V(0, 1, 0), d);
+  };
+  waveArm = new THREE.Group(); waveArm.position.set(-0.24, 0.05, 0.02); bot.add(waveArm);
+  arm(V(0, 0, 0), V(-0.22, 0.02, 0.12), V(-0.34, 0.22, 0.3), waveArm);
+  arm(V(0.24, 0.04, 0.02), V(0.4, -0.06, 0.08), V(0.54, -0.02, 0.2), bot);
+
+  // 短腿與噴射靴
+  for (const [x, kz, ay, az] of [[-1, 0.12, -0.66, 0.0], [1, 0.16, -0.58, -0.1]]) {
+    const kn = V(x * 0.14, -0.46, kz), an = V(x * 0.16, ay, az);
+    tube([V(x * 0.11, -0.32, 0), kn, an], 0.06, ivory);
+    ball(an, 0.105, 0.1, 0.14, teal); ball(an.clone().add(V(0, -0.055, 0)), 0.11, 0.035, 0.145, coral);
+    const fl = new THREE.Group(); fl.position.copy(an).add(V(0, -0.08, 0)); bot.add(fl); flames.push(fl);
+    for (const [r, L, color, opacity] of [[0.07, 0.3, 0x2fe0c0, 0.4], [0.038, 0.2, 0xeafff8, 0.8]]) {
+      const g = new THREE.ConeGeometry(r, L, 24, 1, true); g.rotateX(Math.PI); g.translate(0, -L / 2, 0);
+      add(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false }), fl);
+    }
+  }
+  return bot;
+}
+
+const mobius = makeMobius(), hero = makeLooply();
+hero.scale.setScalar(0.23); stage.add(mobius, hero);
+function animateHero(t) {
+  mobius.rotation.set(-0.35 + 0.12 * Math.sin(t * 0.4), 0.35 * Math.sin(t * 0.3), t * 0.25);
+  hero.position.set(0.012 * Math.sin(t * 0.9), 0.015 * Math.sin(t * 1.4), 0.04 + 0.16 * Math.sin(t * 0.6));  // 在環中前後穿梭，會「跳出」螢幕
+  hero.rotation.set(0.1 + 0.05 * Math.sin(t * 0.8), 0.3 * Math.sin(t * 0.5), 0.06 * Math.sin(t * 0.7));
+  waveArm.rotation.z = 0.22 * Math.sin(t * 5);
+  const k = 1 + 0.12 * Math.sin(t * 31) + 0.08 * Math.sin(t * 47);
+  for (const f of flames) f.scale.set(1, k, 1);
+}
+
+/* ---------- 離軸投影（螢幕 = 窗戶）---------- */
 const eye = new THREE.Vector3(0, 0, 60), target = eye.clone();
 function updateCamera() {
   const W = S.W, H = screenH(), near = 0.5, far = 1000;
   const ez = Math.max(eye.z, 5);
   camera.position.set(eye.x, eye.y, ez);
-  camera.quaternion.identity();           // 始终正对屏幕平面，靠非对称视锥实现视差
+  camera.quaternion.identity();           // 始終正對螢幕平面，靠非對稱視錐產生視差
   camera.updateMatrixWorld();
   const k = near / ez;
   camera.projectionMatrix.makePerspective(
@@ -130,20 +307,19 @@ function updateCamera() {
   camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
 }
 
-/* ---------- 鼠标回退 ---------- */
+/* ---------- 滑鼠備援 ---------- */
 let tracking = false;
 addEventListener('pointermove', e => {
   if (tracking) return;
   target.set((e.clientX / innerWidth - 0.5) * S.W * 1.2, -(e.clientY / innerHeight - 0.5) * screenH() * 1.2, 60);
 });
 
-/* ---------- 眼动追踪（MediaPipe Face Landmarker）---------- */
+/* ---------- 眼動追蹤（MediaPipe Face Landmarker）---------- */
 const video = $('v'), dot = $('dot'), dctx = dot.getContext('2d');
 let landmarker = null, lastT = -1;
 async function startCamera() {
-  const st = $('status');
   try {
-    st.textContent = '加载人脸模型中…';
+    setStatus('loading');
     const { FaceLandmarker, FilesetResolver } =
       await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
     const fs = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
@@ -151,14 +327,14 @@ async function startCamera() {
       baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task', delegate: 'GPU' },
       runningMode: 'VIDEO', numFaces: 1,
     });
-    st.textContent = '请求摄像头权限…';
+    setStatus('permission');
     video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' } });
     await video.play();
     video.classList.remove('hide');
     tracking = true;
-    st.textContent = '追踪中…';
+    setStatus('tracking');
   } catch (err) {
-    st.textContent = '启动失败：' + (err && err.message || err) + '\n（需通过 http://localhost 或 https 打开）';
+    setStatus('failed', err && err.message || err);
   }
 }
 
@@ -169,17 +345,17 @@ function track() {
   const vw = video.videoWidth, vh = video.videoHeight;
   dctx.clearRect(0, 0, dot.width, dot.height);
   const lm = res.faceLandmarks && res.faceLandmarks[0];
-  if (!lm) { $('status').textContent = '未检测到人脸'; return; }
+  if (!lm) { setStatus('noFace'); return; }
   const a = lm[468], b = lm[473];                 // 左右虹膜中心
   const dx = (a.x - b.x) * vw, dy = (a.y - b.y) * vh;
   const dPx = Math.hypot(dx, dy);
   const f = (vw / 2) / Math.tan(S.fovDeg * Math.PI / 360);   // 焦距（像素）
-  const Z = f * S.ipd / dPx;                      // 针孔模型：距离 = f · 瞳距 / 像素瞳距
+  const Z = f * S.ipd / dPx;                      // 針孔模型：距離 = f · 瞳距 / 像素瞳距
   const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-  const X = (0.5 - mx) * vw * Z / f;              // 原始画面是镜像关系，取反
-  const Y = (0.5 - my) * vh * Z / f + screenH() / 2;  // 摄像头在屏幕上边缘
+  const X = (0.5 - mx) * vw * Z / f;              // 原始畫面是鏡像關係，取反
+  const Y = (0.5 - my) * vh * Z / f + screenH() / 2;  // 攝影機在螢幕上緣
   target.set(X, Y, Z);
-  $('status').textContent = `眼睛位置 (cm)\nx ${X.toFixed(1)}  y ${Y.toFixed(1)}  z ${Z.toFixed(1)}`;
+  setStatus('eye', X.toFixed(1), Y.toFixed(1), Z.toFixed(1));
   dctx.fillStyle = '#3ce7a1';
   for (const p of [a, b]) { dctx.beginPath(); dctx.arc(p.x * dot.width, p.y * dot.height, 3, 0, 7); dctx.fill(); }
 }
@@ -189,8 +365,9 @@ bind('sw', 'W', v => v + ' cm');
 bind('dp', 'depth', v => v + ' cm');
 bind('fov', 'fovDeg', v => v + '°');
 $('cam').onclick = () => { if (!tracking) startCamera(); };
-$('prev').onclick = () => { const h = video.classList.toggle('hide'); dot.style.display = h ? 'none' : ''; $('prev').textContent = h ? '显示预览' : '隐藏预览'; };
-$('min').onclick = () => { const m = $('hud').classList.toggle('min'); $('min').textContent = m ? '展开' : '收起'; };
+$('prev').onclick = () => { previewHidden = video.classList.toggle('hide'); dot.style.display = previewHidden ? 'none' : ''; applyLang(); };
+$('min').onclick = () => { $('hud').classList.toggle('min'); applyLang(); };
+applyLang();
 function resize() { renderer.setSize(innerWidth, innerHeight, false); buildScene(); }
 addEventListener('resize', resize); resize();
 
@@ -198,8 +375,7 @@ const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   track();
   eye.lerp(target, tracking ? 0.4 : 0.15);
-  const cube = world.getObjectByName('cube');
-  if (cube) { const t = clock.getElapsedTime(); cube.rotation.set(t * 0.5, t * 0.7, 0); }
+  animateHero(clock.getElapsedTime());
   updateCamera();
   renderer.render(scene, camera);
 });
