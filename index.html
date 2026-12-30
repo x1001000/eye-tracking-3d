@@ -22,7 +22,8 @@
   #hud.min #min{margin-top:0}
   video#v{position:fixed;right:12px;bottom:12px;width:200px;transform:scaleX(-1);border-radius:8px;border:1px solid #243049;opacity:.85}
   video#v.hide{display:none}
-  #dot{position:fixed;right:12px;bottom:12px;width:200px;height:150px;pointer-events:none;transform:scaleX(-1)}
+  #dot{position:fixed;right:12px;bottom:12px;width:200px;pointer-events:none;transform:scaleX(-1)}
+  @media (pointer:coarse){video#v,#dot{width:84px}}
 </style>
 </head>
 <body>
@@ -36,9 +37,11 @@
   </div>
   <div style="font-size:12px;color:#9fb0d0" data-i18n="hint"></div>
   <label for="sw"><span data-i18n="screenWidth"></span> <span id="swv"></span></label>
-  <input id="sw" type="range" min="20" max="80" step="0.5" value="34">
+  <input id="sw" type="range" min="5" max="80" step="0.1" value="34">
   <label for="dp"><span data-i18n="depth"></span> <span id="dpv"></span></label>
-  <input id="dp" type="range" min="10" max="120" step="1" value="45">
+  <input id="dp" type="range" min="5" max="120" step="1" value="45">
+  <label for="pop"><span data-i18n="popOut"></span> <span id="popv"></span></label>
+  <input id="pop" type="range" min="0" max="100" step="5" value="65">
   <label for="fov"><span data-i18n="fov"></span> <span id="fovv"></span></label>
   <input id="fov" type="range" min="40" max="90" step="1" value="60">
   <button id="cam" data-i18n="camera"></button>
@@ -56,14 +59,22 @@
 import * as THREE from 'three';
 
 const $ = id => document.getElementById(id);
-const S = { W: 34, depth: 45, fovDeg: 60, ipd: 6.3 };  // 單位：cm
+const S = { W: 34, depth: 45, pop: 65, fovDeg: 60, ipd: 6.3 };  // 單位：cm
+// 手機／平板：由 CSS 像素估計實際寬度，並記住「每像素幾 cm」，轉向時才會跟著換算
+const touch = matchMedia('(pointer: coarse)').matches;
+let cmPerPx = 1 / (Math.min(screen.width, screen.height) < 600 ? 57 : 52);
+const viewDist = touch ? 32 : 60;
+if (touch) {
+  try { cmPerPx = +localStorage.getItem('eye3d_cmPerPx') || cmPerPx; } catch {}
+  $('sw').value = innerWidth * cmPerPx; $('dp').value = Math.round(innerWidth * cmPerPx * 2.5);
+}
 
 /* ---------- 介面語言 ---------- */
 const I18N = {
   'zh-TW': {
     title: '裸眼 3D · 眼動追蹤 Demo', heading: '裸眼 3D · 眼動追蹤',
     hint: '單眼觀看效果最佳（閉一隻眼），坐在螢幕正前方約 50–70 cm，上下左右移動頭部。',
-    screenWidth: '螢幕實際寬度', depth: '景深', fov: '攝影機水平視角',
+    screenWidth: '螢幕實際寬度', depth: '景深', popOut: '跳出螢幕程度', fov: '攝影機視角（畫面長邊）',
     camera: '開啟攝影機', hidePreview: '隱藏預覽', showPreview: '顯示預覽', collapse: '收合', expand: '展開',
     idle: () => '尚未開啟攝影機：以滑鼠模擬頭部位置。',
     loading: () => '正在載入臉部模型…', permission: () => '正在要求攝影機權限…',
@@ -74,7 +85,7 @@ const I18N = {
   en: {
     title: 'Glasses-free 3D · Eye-tracking Demo', heading: 'Glasses-free 3D',
     hint: 'Works best with one eye closed. Sit about 50–70 cm in front of the screen and move your head around.',
-    screenWidth: 'Physical screen width', depth: 'Depth', fov: 'Camera horizontal FOV',
+    screenWidth: 'Physical screen width', depth: 'Depth', popOut: 'Pop-out', fov: 'Camera FOV (long side)',
     camera: 'Start camera', hidePreview: 'Hide preview', showPreview: 'Show preview', collapse: 'Collapse', expand: 'Expand',
     idle: () => 'Camera is off: the mouse simulates your head position.',
     loading: () => 'Loading face model…', permission: () => 'Requesting camera permission…',
@@ -105,8 +116,12 @@ const bind = (id, key, fmt) => {
   const el = $(id), out = $(id + 'v');
   const upd = () => { S[key] = +el.value; out.textContent = fmt(S[key]); if (key !== 'fovDeg') buildScene(); };
   el.addEventListener('input', upd);
-  try { const v = localStorage.getItem('eye3d_' + id); if (v) el.value = v; } catch {}
-  el.addEventListener('change', () => { try { localStorage.setItem('eye3d_' + id, el.value); } catch {} });
+  const perPx = touch && id === 'sw';
+  if (!perPx) try { const v = localStorage.getItem('eye3d_' + id); if (v) el.value = v; } catch {}
+  el.addEventListener('change', () => { try {
+    if (perPx) localStorage.setItem('eye3d_cmPerPx', cmPerPx = el.value / innerWidth);
+    else localStorage.setItem('eye3d_' + id, el.value);
+  } catch {} });
   S[key] = +el.value; out.textContent = fmt(S[key]);
 };
 
@@ -118,7 +133,9 @@ scene.background = new THREE.Color(0x05070d);
 scene.fog = new THREE.Fog(0x05070d, 60, 220);
 const camera = new THREE.PerspectiveCamera();
 scene.add(new THREE.AmbientLight(0xffffff, 0.35));
-const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(20, 30, 40); scene.add(sun);
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); scene.add(sun);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.radius = 5;
 const screenH = () => S.W * innerHeight / innerWidth;
 
 // 簡易攝影棚環境光，讓材質有東西可以反射
@@ -136,12 +153,23 @@ const screenH = () => S.W * innerHeight / innerWidth;
 }
 
 /* ---------- 隧道 ---------- */
-let tunnel = null;
+let tunnel = null, frame = null;
+const frameMat = new THREE.MeshStandardMaterial({ color: 0xb9c2d4, roughness: 0.95, metalness: 0, envMapIntensity: 0.35, fog: false });
 const tunnelMat = new THREE.LineBasicMaterial({ color: 0x2f6bff, transparent: true, opacity: 0.55 });
 const stage = new THREE.Group(); scene.add(stage);   // 莫比烏斯環與機器人，單位：螢幕短邊 = 1
 function buildScene() {
   if (tunnel) { scene.remove(tunnel); tunnel.geometry.dispose(); }
-  const W = S.W, H = screenH(), D = S.depth, w = W / 2, h = H / 2;
+  const W = S.W, H = screenH(), D = S.depth, s = Math.min(W, H), bar = s * 0.07;
+  const w = W / 2 - bar, h = H / 2 - bar;   // 窗口 = 螢幕扣掉外框
+
+  // 外框剛好貼在螢幕平面（z = 0）。物體蓋過外框、影子落在外框上，大腦才會判斷它在螢幕「外面」
+  if (frame) { scene.remove(frame); frame.geometry.dispose(); }
+  const rect = (P, x, y) => P.moveTo(-x, -y).lineTo(x, -y).lineTo(x, y).lineTo(-x, y).lineTo(-x, -y);
+  const shape = rect(new THREE.Shape(), W, H); shape.holes.push(rect(new THREE.Path(), w, h));
+  frame = new THREE.Mesh(new THREE.ShapeGeometry(shape), frameMat); frame.receiveShadow = true; scene.add(frame);
+  sun.position.set(0.7 * s, 1.3 * s, 2.6 * s);
+  const sc = sun.shadow.camera; sc.left = sc.bottom = -s; sc.right = sc.top = s; sc.near = 0.2 * s; sc.far = 5 * s;
+  sc.updateProjectionMatrix(); sun.shadow.normalBias = s * 0.004;
 
   // 螢幕後方的「隧道盒子」網格：讓螢幕像一扇窗
   const pts = [], n = 10;
@@ -150,25 +178,23 @@ function buildScene() {
     pts.push(-w,-h,z, w,-h,z,  w,-h,z, w,h,z,  w,h,z, -w,h,z,  -w,h,z, -w,-h,z);
   }
   for (let i = 0; i <= n; i++) {           // 沿深度的縱線
-    const x = -w + W * i / n, y = -h + H * i / n;
+    const x = -w + 2 * w * i / n, y = -h + 2 * h * i / n;
     pts.push(x,-h,0, x,-h,-D,  x,h,0, x,h,-D,  -w,y,0, -w,y,-D,  w,y,0, w,y,-D);
   }
   for (let i = 0; i <= n; i++) {           // 後牆網格
-    const x = -w + W * i / n, y = -h + H * i / n;
+    const x = -w + 2 * w * i / n, y = -h + 2 * h * i / n;
     pts.push(x,-h,-D, x,h,-D,  -w,y,-D, w,y,-D);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
   tunnel = new THREE.LineSegments(g, tunnelMat); scene.add(tunnel);
 
-  // 主角只建一次，這裡只依螢幕大小縮放並放到螢幕稍後方
-  const s = Math.min(W, H);
-  stage.scale.setScalar(s);
-  stage.position.z = -Math.min(D * 0.15, s * 0.25);
+  // 主角只建一次，這裡只依螢幕大小縮放；中心就在螢幕平面上
+  stage.scale.setScalar(W > H * 1.2 ? s * 1.25 : s);   // 橫向時左右有空間，放大到能越過上下外框
 }
 
 /* ---------- 莫比烏斯環 ---------- */
-function makeMobius(R = 0.36, hw = 0.085) {
+function makeMobius(R = 0.365, hw = 0.075) {
   const P = (u, v, out = new THREE.Vector3()) => {   // u 繞一圈 2π，帶子只轉半圈
     const r = R + v * Math.cos(u / 2);
     return out.set(r * Math.cos(u), r * Math.sin(u), v * Math.sin(u / 2));
@@ -283,9 +309,14 @@ function makeLooply() {
 
 const mobius = makeMobius(), hero = makeLooply();
 hero.scale.setScalar(0.23); stage.add(mobius, hero);
+stage.traverse(o => { if (o.isMesh && o.material.isMeshStandardMaterial && !o.material.transparent) o.castShadow = o.receiveShadow = true; });
 function animateHero(t) {
-  mobius.rotation.set(-0.35 + 0.12 * Math.sin(t * 0.4), 0.35 * Math.sin(t * 0.3), t * 0.25);
-  hero.position.set(0.012 * Math.sin(t * 0.9), 0.015 * Math.sin(t * 1.4), 0.04 + 0.16 * Math.sin(t * 0.6));  // 在環中前後穿梭，會「跳出」螢幕
+  const pop = S.pop / 100;
+  // 環斜穿過螢幕平面：上半在裡面、下半伸到外面
+  mobius.rotation.set(-0.7 * pop - 0.15 + 0.08 * Math.sin(t * 0.4), 0.2 * Math.sin(t * 0.3), t * 0.25);
+  mobius.position.z = 0.12 * pop;
+  // 機器人大多停在螢幕前方，並前後飛行
+  hero.position.set(0.02 * Math.sin(t * 0.9), 0.015 * Math.sin(t * 1.4), pop * (0.62 + 0.38 * Math.sin(t * 0.6)));
   hero.rotation.set(0.1 + 0.05 * Math.sin(t * 0.8), 0.3 * Math.sin(t * 0.5), 0.06 * Math.sin(t * 0.7));
   waveArm.rotation.z = 0.22 * Math.sin(t * 5);
   const k = 1 + 0.12 * Math.sin(t * 31) + 0.08 * Math.sin(t * 47);
@@ -293,7 +324,7 @@ function animateHero(t) {
 }
 
 /* ---------- 離軸投影（螢幕 = 窗戶）---------- */
-const eye = new THREE.Vector3(0, 0, 60), target = eye.clone();
+const eye = new THREE.Vector3(0, 0, viewDist), target = eye.clone();
 function updateCamera() {
   const W = S.W, H = screenH(), near = 0.5, far = 1000;
   const ez = Math.max(eye.z, 5);
@@ -311,7 +342,7 @@ function updateCamera() {
 let tracking = false;
 addEventListener('pointermove', e => {
   if (tracking) return;
-  target.set((e.clientX / innerWidth - 0.5) * S.W * 1.2, -(e.clientY / innerHeight - 0.5) * screenH() * 1.2, 60);
+  target.set((e.clientX / innerWidth - 0.5) * S.W * 1.2, -(e.clientY / innerHeight - 0.5) * screenH() * 1.2, viewDist);
 });
 
 /* ---------- 眼動追蹤（MediaPipe Face Landmarker）---------- */
@@ -332,7 +363,8 @@ async function startCamera() {
     await video.play();
     video.classList.remove('hide');
     tracking = true;
-    setStatus('tracking');
+    if (touch) $('hud').classList.add('min');   // 手機上收合面板，避免擋住立體效果
+    setStatus('tracking'); applyLang();
   } catch (err) {
     setStatus('failed', err && err.message || err);
   }
@@ -343,13 +375,14 @@ function track() {
   lastT = video.currentTime;
   const res = landmarker.detectForVideo(video, performance.now());
   const vw = video.videoWidth, vh = video.videoHeight;
+  const dh = Math.round(dot.width * vh / vw); if (dot.height !== dh) dot.height = dh;
   dctx.clearRect(0, 0, dot.width, dot.height);
   const lm = res.faceLandmarks && res.faceLandmarks[0];
   if (!lm) { setStatus('noFace'); return; }
   const a = lm[468], b = lm[473];                 // 左右虹膜中心
   const dx = (a.x - b.x) * vw, dy = (a.y - b.y) * vh;
   const dPx = Math.hypot(dx, dy);
-  const f = (vw / 2) / Math.tan(S.fovDeg * Math.PI / 360);   // 焦距（像素）
+  const f = (Math.max(vw, vh) / 2) / Math.tan(S.fovDeg * Math.PI / 360);   // 焦距（像素）；手機直拿時畫面長邊是高度
   const Z = f * S.ipd / dPx;                      // 針孔模型：距離 = f · 瞳距 / 像素瞳距
   const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
   const X = (0.5 - mx) * vw * Z / f;              // 原始畫面是鏡像關係，取反
@@ -363,12 +396,16 @@ function track() {
 /* ---------- UI ---------- */
 bind('sw', 'W', v => v + ' cm');
 bind('dp', 'depth', v => v + ' cm');
+bind('pop', 'pop', v => v + '%');
 bind('fov', 'fovDeg', v => v + '°');
 $('cam').onclick = () => { if (!tracking) startCamera(); };
 $('prev').onclick = () => { previewHidden = video.classList.toggle('hide'); dot.style.display = previewHidden ? 'none' : ''; applyLang(); };
 $('min').onclick = () => { $('hud').classList.toggle('min'); applyLang(); };
 applyLang();
-function resize() { renderer.setSize(innerWidth, innerHeight, false); buildScene(); }
+function resize() {
+  if (touch) { $('sw').value = innerWidth * cmPerPx; S.W = +$('sw').value; $('swv').textContent = S.W + ' cm'; }
+  renderer.setSize(innerWidth, innerHeight, false); buildScene();
+}
 addEventListener('resize', resize); resize();
 
 const clock = new THREE.Clock();
